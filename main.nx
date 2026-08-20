@@ -1,0 +1,199 @@
+// ============================================================
+// Nyxilum Paste — сервіс для шеринга текстових сніпетів
+// (як Pastebin), написаний ПОВНІСТЮ на NyxilumLang: HTTP-сервер,
+// збереження, генерація сторінок — усе стандартною бібліотекою мови,
+// без жодної зовнішньої залежності.
+//
+// Показує: httpServer (з тілом POST-запиту — можливість, доданої
+// саме заради цього проєкту), NyxilumDb (персистентне сховище),
+// рядкові функції, try/catch.
+// ============================================================
+
+var ID_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+var ID_LENGTH = 8
+var MAX_PASTE_BYTES = 200000 // ~200 КБ - досить для коду/логів, замало, щоб один запит роздув базу
+var PASTE_DB = null // відкривається в main() - global var, бачить її будь-яка функція нижче
+
+func generateId() {
+    var id = ""
+    var i = 0
+    while (i < ID_LENGTH) {
+        var idx = randomInt(0, len(ID_ALPHABET) - 1)
+        id = id + substring(ID_ALPHABET, idx, 1)
+        i = i + 1
+    }
+    return id
+}
+
+// Без екранування вміст сніпета, вставлений у HTML напряму, дав би
+// stored XSS: хтось міг би вставити <script>...</script> як "текст",
+// і він виконався б у БУДЬ-КОГО, хто відкриє посилання на цей сніпет.
+func htmlEscape(s) {
+    s = replace(s, "&", "&amp;")
+    s = replace(s, "<", "&lt;")
+    s = replace(s, ">", "&gt;")
+    s = replace(s, "\"", "&quot;")
+    return s
+}
+
+func jsonResponse(status, obj) {
+    var m = newMap()
+    mapSet(m, "status", status)
+    mapSet(m, "body", toJson(obj))
+    mapSet(m, "contentType", "application/json; charset=utf-8")
+    return m
+}
+
+func htmlResponse(status, html) {
+    var m = newMap()
+    mapSet(m, "status", status)
+    mapSet(m, "body", html)
+    mapSet(m, "contentType", "text/html; charset=utf-8")
+    return m
+}
+
+func textResponse(status, text) {
+    var m = newMap()
+    mapSet(m, "status", status)
+    mapSet(m, "body", text)
+    mapSet(m, "contentType", "text/plain; charset=utf-8")
+    return m
+}
+
+func pageLayout(title, bodyHtml) {
+    return "<!DOCTYPE html><html lang=\"uk\"><head><meta charset=\"utf-8\">" +
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+        "<title>" + title + " — Nyxilum Paste</title>" +
+        "<style>" +
+        "body{font-family:ui-monospace,Consolas,monospace;background:#0d1117;color:#e6edf3;max-width:840px;margin:40px auto;padding:0 20px}" +
+        "a{color:#58a6ff}" +
+        "textarea{width:100%;height:320px;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:12px;font-family:inherit;font-size:14px;box-sizing:border-box}" +
+        "button{background:#238636;color:#fff;border:0;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;margin-top:10px}" +
+        "button:hover{background:#2ea043}" +
+        "pre{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}" +
+        "h1{font-size:20px}" +
+        ".meta{color:#8b949e;font-size:13px;margin-bottom:16px}" +
+        "</style></head><body>" +
+        "<h1>📋 Nyxilum Paste</h1>" +
+        bodyHtml +
+        "<p class=\"meta\">Написано на <a href=\"https://github.com/Faneraiy14/NyxilumLang\">NyxilumLang</a> — httpServer + NyxilumDb, без жодної зовнішньої залежності.</p>" +
+        "</body></html>"
+}
+
+func homePage() {
+    var body = "<form id=\"f\">" +
+        "<textarea id=\"content\" placeholder=\"Встав текст сюди...\" autofocus></textarea>" +
+        "<br><button type=\"submit\">Створити сніпет</button>" +
+        "</form>" +
+        "<script>" +
+        "document.getElementById('f').addEventListener('submit', function(e){" +
+        "  e.preventDefault();" +
+        "  var text = document.getElementById('content').value;" +
+        "  if (!text.trim()) return;" +
+        "  fetch('/new', {method:'POST', body:text}).then(function(r){" +
+        "    if (!r.ok) return r.text().then(function(t){ alert('Помилка: ' + t); });" +
+        "    return r.text().then(function(id){ window.location = '/p/' + id; });" +
+        "  });" +
+        "});" +
+        "</script>"
+    return pageLayout("Головна", body)
+}
+
+func handleNew(req) {
+    var body = mapGet(req, "body")
+    if (body == null || len(trim(body)) == 0) {
+        return textResponse(400, "Порожній сніпет")
+    }
+    if (len(body) > MAX_PASTE_BYTES) {
+        return textResponse(413, "Сніпет завеликий (максимум " + toString(MAX_PASTE_BYTES) + " байт)")
+    }
+
+    var id = generateId()
+    // Дуже малоймовірна, але можлива колізія id - перегенерувати, якщо вже зайнято
+    var attempts = 0
+    while (dbHas(PASTE_DB, "paste:" + id) && attempts < 5) {
+        id = generateId()
+        attempts = attempts + 1
+    }
+
+    dbSet(PASTE_DB, "paste:" + id, body)
+    dbSet(PASTE_DB, "created:" + id, now())
+    return textResponse(200, id)
+}
+
+func handleView(id) {
+    if (!dbHas(PASTE_DB, "paste:" + id)) {
+        return htmlResponse(404, pageLayout("Не знайдено", "<p>Сніпет <code>" + htmlEscape(id) + "</code> не знайдено (можливо, невірне посилання).</p><p><a href=\"/\">← Створити новий</a></p>"))
+    }
+    var content = dbGet(PASTE_DB, "paste:" + id)
+    var created = dbGet(PASTE_DB, "created:" + id)
+    var createdLabel = "?"
+    if (created != null) {
+        createdLabel = htmlEscape(created)
+    }
+    var body = "<p class=\"meta\">ID: " + htmlEscape(id) + " · створено: " + createdLabel +
+        " · <a href=\"/raw/" + id + "\">сирий текст</a> · <a href=\"/\">новий сніпет</a></p>" +
+        "<pre>" + htmlEscape(content) + "</pre>"
+    return htmlResponse(200, pageLayout("Сніпет " + id, body))
+}
+
+func handleRaw(id) {
+    if (!dbHas(PASTE_DB, "paste:" + id)) {
+        return textResponse(404, "Не знайдено: " + id)
+    }
+    return textResponse(200, dbGet(PASTE_DB, "paste:" + id))
+}
+
+func router(req) {
+    var path = mapGet(req, "path")
+    var method = mapGet(req, "method")
+
+    try {
+        if (path == "/" && method == "GET") {
+            return htmlResponse(200, homePage())
+        }
+        if (path == "/new" && method == "POST") {
+            return handleNew(req)
+        }
+        if (startsWith(path, "/p/") && method == "GET") {
+            var id = substring(path, 3, len(path) - 3)
+            return handleView(id)
+        }
+        if (startsWith(path, "/raw/") && method == "GET") {
+            var id = substring(path, 5, len(path) - 5)
+            return handleRaw(id)
+        }
+        if (path == "/health" && method == "GET") {
+            // dbCount() рахує УСІ ключі (і "paste:", і "created:" - по 2 на
+            // кожен сніпет), тому для точної кількості СНІПЕТІВ - фільтр за
+            // префіксом, а не сирий dbCount().
+            var health = newMap()
+            mapSet(health, "ok", true)
+            mapSet(health, "pastes", len(dbKeys(PASTE_DB, "paste:")))
+            return jsonResponse(200, health)
+        }
+        return htmlResponse(404, pageLayout("404", "<p>Сторінку не знайдено.</p><p><a href=\"/\">← На головну</a></p>"))
+    } catch (e) {
+        print("Помилка обробки запиту " + method + " " + path + ": " + e)
+        return textResponse(500, "Внутрішня помилка сервера")
+    }
+}
+
+func main() {
+    var dataDir = osEnv("NYXILUM_PASTE_DATA")
+    if (dataDir == null || len(dataDir) == 0) {
+        dataDir = "./data"
+    }
+    PASTE_DB = dbOpen(dataDir)
+    print("[Nyxilum Paste] База відкрита: " + dataDir + " (" + toString(dbCount(PASTE_DB)) + " сніпетів)")
+
+    var portStr = osEnv("PORT")
+    var port = 8080
+    if (portStr != null && len(portStr) > 0) {
+        port = toInt(portStr)
+    }
+
+    httpServer(port, router)
+}
+
+main()
