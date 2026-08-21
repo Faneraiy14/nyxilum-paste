@@ -104,7 +104,13 @@ func handleNew(req) {
     if (body == null || len(trim(body)) == 0) {
         return textResponse(400, "Порожній сніпет")
     }
-    if (len(body) > MAX_PASTE_BYTES) {
+    // len() рахує символи (.NET string.Length, UTF-16 code units), НЕ
+    // байти - для кирилиці це вдвічі менше за реальний розмір, яким
+    // текст ляже в базу (dbSet кодує в UTF-8). Живий репро: 200 000
+    // кириличних символів (len() == 200000, проходив старий чек) насправді
+    // важать 400 000 байт UTF-8 - ліміт "MAX_PASTE_BYTES" пропускав удвічі
+    // більше кирилиці, ніж малось на увазі.
+    if (utf8ByteCount(body) > MAX_PASTE_BYTES) {
         return textResponse(413, "Сніпет завеликий (максимум " + toString(MAX_PASTE_BYTES) + " байт)")
     }
 
