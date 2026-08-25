@@ -138,7 +138,7 @@ func handleView(id) {
         createdLabel = htmlEscape(created)
     }
     var body = "<p class=\"meta\">ID: " + htmlEscape(id) + " · створено: " + createdLabel +
-        " · <a href=\"/raw/" + id + "\">сирий текст</a> · <a href=\"/\">новий сніпет</a></p>" +
+        " · <a href=\"/raw/" + htmlEscape(id) + "\">сирий текст</a> · <a href=\"/\">новий сніпет</a></p>" +
         "<pre>" + htmlEscape(content) + "</pre>"
     return htmlResponse(200, pageLayout("Сніпет " + id, body))
 }
