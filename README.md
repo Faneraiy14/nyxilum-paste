@@ -1,64 +1,67 @@
 # Nyxilum Paste
 
-Сервіс для шеринга текстових сніпетів (як Pastebin), написаний
-**повністю на [NyxilumLang](https://github.com/Faneraiy14/NyxilumLang)** —
-власній мові програмування з компілятором у байткод і стековою VM.
-Жодної зовнішньої бібліотеки, жодного PHP/Node/Python під капотом —
-лише `httpServer` і `dbOpen` зі стандартної бібліотеки самої мови.
+*[Українською](README.uk.md)*
 
-Флагманський проєкт екосистеми Nyxilum: доводить, що мова тягне
-реальний, robust веб-застосунок, а не лише навчальні приклади.
+A text-snippet sharing service (like Pastebin), written **entirely in
+[NyxilumLang](https://github.com/Faneraiy14/NyxilumLang)** — a custom
+programming language with its own bytecode compiler and stack-based
+VM. No external libraries, no PHP/Node/Python underneath — just
+`httpServer` and `dbOpen` from the language's own standard library.
 
-## Що вміє
+The flagship project of the Nyxilum ecosystem: it proves the language
+can carry a real, robust web application, not just teaching examples.
 
-- `/` — головна сторінка з формою (JS `fetch`, без перезавантаження)
-- `POST /new` — створити сніпет із тіла запиту, повертає короткий ID
-- `/p/<id>` — переглянути сніпет (HTML, з екрануванням — без stored XSS)
-- `/raw/<id>` — сирий текст сніпета (`text/plain`, зручно для `curl`)
+## What it does
+
+- `/` — home page with a form (JS `fetch`, no page reload)
+- `POST /new` — creates a snippet from the request body, returns a
+  short ID
+- `/p/<id>` — view a snippet (HTML, escaped — no stored XSS)
+- `/raw/<id>` — raw snippet text (`text/plain`, handy for `curl`)
 - `/health` — `{"ok": true, "pastes": N}`
-- Ліміт розміру (200 КБ), захист від порожніх сніпетів (400/413)
-- Дані переживають перезапуск процесу — [NyxilumDb](https://github.com/Faneraiy14/NyxilumDb) з WAL
+- Size limit (200 KB), protection against empty snippets (400/413)
+- Data survives process restarts — [NyxilumDb](https://github.com/Faneraiy14/NyxilumDb) with WAL
 
-## Запуск
+## Running it
 
-Потрібен зібраний [NyxilumNode](https://github.com/Faneraiy14/NyxilumNode) (`nx`):
+Requires a built [NyxilumNode](https://github.com/Faneraiy14/NyxilumNode) (`nx`):
 
 ```bash
 nx main.nx
 ```
 
-За замовчуванням — порт 8080, дані в `./data`. Налаштовується змінними
-середовища:
+Port 8080 and `./data` by default. Configurable via environment
+variables:
 
 ```bash
 PORT=3000 NYXILUM_PASTE_DATA=/var/lib/nyxilum-paste nx main.nx
 ```
 
-## Чому це стало можливим
+## What made this possible
 
-`httpServer(port, handler)` до цього проєкту передавав у `handler`
-лише `(path, method)` — жодного способу прочитати тіло POST-запиту.
-Це означало, що будь-який застосунок складніший за "віддати статичний
-текст на GET" був неможливий мовою взагалі. Розширення `httpServer` —
-`handler(request)` з мапою `{path, method, body, query, headers}` і
-відповіддю `{status?, body?, contentType?}` — зроблено в самому
-NyxilumLang саме заради цього проєкту
-([коміт 0ca7688](https://github.com/Faneraiy14/NyxilumLang/commit/0ca7688)).
+Before this project, `httpServer(port, handler)` only passed
+`(path, method)` into `handler` — no way to read a POST request body
+at all. That meant any app more complex than "serve static text on
+GET" was simply impossible in the language. The `httpServer`
+extension — `handler(request)` with a `{path, method, body, query,
+headers}` map and a `{status?, body?, contentType?}` response — was
+built into NyxilumLang itself specifically for this project
+([commit 0ca7688](https://github.com/Faneraiy14/NyxilumLang/commit/0ca7688)).
 
-## Архітектура
+## Architecture
 
-Один файл (`main.nx`), без фреймворків:
+A single file (`main.nx`), no frameworks:
 
-- **Роутинг** — звичайні `if`/`startsWith` по `path`/`method`, ніякого
-  диспетчера чи магії
-- **Зберігання** — `dbSet(db, "paste:"+id, content)` +
-  `dbSet(db, "created:"+id, now())`, окремий ключ на кожне поле
-  (NyxilumDb v1 зберігає лише рядки)
-- **HTML-екранування** — вручну (`replace` для `&`/`<`/`>`/`"`), бо
-  вміст сніпета — недовірений ввід користувача
-- **Генерація ID** — 8 символів з `randomInt`, перегенерація при
-  колізії (малоймовірно, але перевіряється)
+- **Routing** — plain `if`/`startsWith` on `path`/`method`, no
+  dispatcher or magic
+- **Storage** — `dbSet(db, "paste:"+id, content)` +
+  `dbSet(db, "created:"+id, now())`, a separate key per field
+  (NyxilumDb v1 only stores strings)
+- **HTML escaping** — done by hand (`replace` for `&`/`<`/`>`/`"`),
+  since a snippet's content is untrusted user input
+- **ID generation** — 8 characters from `randomInt`, regenerated on
+  collision (unlikely, but checked for)
 
-## Ліцензія
+## License
 
 MIT — Faneraiy14.
