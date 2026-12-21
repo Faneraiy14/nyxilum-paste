@@ -8,6 +8,8 @@ programming language with its own bytecode compiler and stack-based
 VM. No external libraries, no PHP/Node/Python underneath — just
 `httpServer` and `dbOpen` from the language's own standard library.
 
+Part of [Nyxilum](https://github.com/Faneraiy14/portfolio/blob/main/NYXILUM.md), my personal software brand.
+
 The flagship project of the Nyxilum ecosystem: it proves the language
 can carry a real, robust web application, not just teaching examples.
 
